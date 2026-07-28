@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Human Persona Chatbot</title>
+<!-- Voice styles are additive and namespaced; loading them changes nothing below. -->
+<link rel="stylesheet" href="/static/voice/voice.css">
+<style>
+  :root {
+    --bg: #0b141a;
+    --panel: #111b21;
+    --header: #202c33;
+    --bubble-user: #005c4b;
+    --bubble-persona: #202c33;
+    --text: #e9edef;
+    --muted: #8696a0;
+    --accent: #00a884;
+    --danger: #f28b82;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: var(--bg); color: var(--text);
+    height: 100vh; display: flex; flex-direction: column;
+  }
+  header {
+    background: var(--header); padding: 12px 16px;
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 16px; font-weight: 600; margin-right: auto; }
+  select, button, input, textarea {
+    font: inherit; color: var(--text);
+    background: var(--panel); border: 1px solid #2f3b43; border-radius: 8px;
+    padding: 8px 12px;
+  }
+  select:focus, input:focus, textarea:focus { outline: 1px solid var(--accent); }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #06100d; font-weight: 600; }
+  button.danger { color: var(--danger); border-color: #4a2f2d; }
+  button.danger:hover:not(:disabled) { background: #3a2422; }
+  button.danger.solid { background: var(--danger); border-color: var(--danger); color: #2a0f0d; font-weight: 600; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  #chat {
+    flex: 1; overflow-y: auto; padding: 20px 12%;
+    display: flex; flex-direction: column; gap: 6px;
+    background:
+      radial-gradient(circle at 25% 15%, rgba(0,168,132,0.05), transparent 40%),
+      var(--bg);
+  }
+  .bubble {
+    max-width: 70%; padding: 8px 12px; border-radius: 10px;
+    line-height: 1.4; font-size: 14.5px; white-space: pre-wrap;
+    word-break: break-word; animation: pop .12s ease-out;
+  }
+  @keyframes pop { from { transform: scale(.97); opacity: .5; } }
+  .user { align-self: flex-end; background: var(--bubble-user); border-bottom-right-radius: 2px; }
+  .persona { align-self: flex-start; background: var(--bubble-persona); border-bottom-left-radius: 2px; }
+  .system-note { align-self: center; color: var(--muted); font-size: 12.5px; padding: 6px; }
+
+  .typing { display: inline-flex; gap: 4px; padding: 4px 2px; }
+  .typing span {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
+    animation: blink 1.2s infinite;
+  }
+  .typing span:nth-child(2) { animation-delay: .2s; }
+  .typing span:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
+
+  footer {
+    background: var(--header); padding: 10px 12%;
+    display: flex; gap: 10px;
+  }
+  #message-input { flex: 1; border-radius: 20px; }
+
+  /* modals */
+  #modal-backdrop, #confirm-backdrop {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6);
+    align-items: center; justify-content: center; z-index: 10;
+  }
+  #modal-backdrop.open, #confirm-backdrop.open { display: flex; }
+  #confirm-backdrop { z-index: 11; }
+  #modal, #confirm-modal {
+    background: var(--panel); border-radius: 12px; padding: 24px;
+    width: min(680px, 92vw); max-height: 88vh; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  #confirm-modal { width: min(420px, 92vw); }
+  #confirm-modal p { font-size: 14px; line-height: 1.5; color: var(--muted); }
+  #confirm-modal strong { color: var(--text); }
+  #modal h2, #confirm-modal h2 { font-size: 17px; margin-bottom: 4px; }
+  #modal label { font-size: 12.5px; color: var(--muted); display: block; margin-bottom: 3px; }
+  #modal .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #modal input, #modal textarea { width: 100%; }
+  #modal textarea { resize: vertical; min-height: 56px; }
+  #modal .actions, #confirm-modal .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+  #form-error, #confirm-error { color: var(--danger); font-size: 13px; min-height: 16px; }
+
+  @media (max-width: 720px) { #chat, footer { padding-left: 4%; padding-right: 4%; } }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Persona Chat</h1>
+    <!-- Voice output controls. Icons and labels are filled in by voice/ui.js,
+         which also owns their aria-label/aria-pressed state. -->
+    <div class="voice-controls">
+      <button id="speaker-btn" type="button" class="voice-btn" aria-pressed="false" hidden></button>
+      <button id="replay-btn" type="button" class="voice-btn" hidden disabled></button>
+      <button id="hands-free-btn" type="button" class="voice-btn" aria-pressed="false" hidden disabled></button>
+    </div>
+    <select id="persona-select" title="Choose a persona">
+      <option value="">— pick a persona —</option>
+    </select>
+    <button id="new-chat-btn" title="Start a fresh conversation">New chat</button>
+    <button id="delete-persona-btn" class="danger" title="Delete the selected persona" disabled>Delete</button>
+    <button id="new-persona-btn" class="primary">+ Create persona</button>
+  </header>
+
+  <div id="chat">
+    <div class="system-note">Pick a persona (or create one) to start chatting.</div>
+  </div>
+
+  <!-- Sibling of <footer> rather than a child, so the footer's flex row is
+       untouched. role=status announces state changes without stealing focus. -->
+  <div id="voice-status" class="voice-status" role="status" aria-live="polite" hidden></div>
+
+  <footer>
+    <button id="mic-btn" type="button" class="voice-btn" aria-pressed="false" hidden disabled></button>
+    <input id="message-input" placeholder="Type a message" autocomplete="off" disabled>
+    <button id="send-btn" class="primary" disabled>Send</button>
+  </footer>
+
+  <div id="modal-backdrop">
+    <div id="modal">
+      <h2>Create a persona</h2>
+      <div class="row">
+        <div><label>Name *</label><input id="f-name" placeholder="Maya"></div>
+        <div><label>Age</label><input id="f-age" type="number" min="1" max="130" placeholder="27"></div>
+      </div>
+      <div><label>Background</label><textarea id="f-background" placeholder="Grew up in Lisbon, works as a barista while finishing an illustration degree..."></textarea></div>
+      <div class="row">
+        <div><label>Personality traits (comma-separated)</label><input id="f-traits" placeholder="sarcastic, warm, easily excited"></div>
+        <div><label>Interests (comma-separated)</label><input id="f-interests" placeholder="indie games, specialty coffee, cats"></div>
+      </div>
+      <div><label>Speaking style</label><textarea id="f-style" placeholder="lowercase, lots of 'lol' and 'ngl', drops punctuation, occasional Portuguese words"></textarea></div>
+      <div class="row">
+        <div><label>Typical message length</label><input id="f-length" value="short, 1-2 sentences"></div>
+        <div><label>Languages</label><input id="f-languages" value="English"></div>
+      </div>
+      <div><label>Opinions (one per line, "topic: stance")</label><textarea id="f-opinions" placeholder="pineapple pizza: genuinely great, will die on this hill&#10;early mornings: crimes against humanity"></textarea></div>
+      <div><label>Sample messages * (one per line, at least 3 — real examples of how they text)</label><textarea id="f-samples" style="min-height:90px" placeholder="ngl that movie broke me a little lol&#10;waaait you did WHAT&#10;ok but consider: coffee first, decisions later"></textarea></div>
+      <div><label>Conversation habits</label><textarea id="f-habits" placeholder="asks lots of questions, remembers small details, sends reaction messages before replying properly"></textarea></div>
+      <div id="form-error"></div>
+      <div class="actions">
+        <button id="cancel-persona-btn">Cancel</button>
+        <button id="save-persona-btn" class="primary">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="confirm-backdrop">
+    <div id="confirm-modal">
+      <h2>Delete persona?</h2>
+      <p id="confirm-text"></p>
+      <div id="confirm-error"></div>
+      <div class="actions">
+        <button id="confirm-cancel-btn">Cancel</button>
+        <button id="confirm-delete-btn" class="danger solid">Delete</button>
+      </div>
+    </div>
+  </div>
+
+<!-- type=module so the voice layer can be imported. Module scripts are deferred,
+     which is equivalent to the previous end-of-body placement, and the existing
+     IIFE already avoided globals — so nothing below changes behaviour. -->
+<script type="module">
+import { initVoice } from "/static/voice/index.js";
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const chatEl = $("chat");
+  const select = $("persona-select");
+  const input = $("message-input");
+  const sendBtn = $("send-btn");
+
+  const deleteBtn = $("delete-persona-btn");
+
+  let conversationId = null;
+  let sending = false;
+  const personasById = new Map();
+
+  // ---------- personas ----------
+  async function loadPersonas(selectedId) {
+    const res = await fetch("/personas");
+    const personas = await res.json();
+    personasById.clear();
+    select.innerHTML = '<option value="">— pick a persona —</option>';
+    for (const p of personas) {
+      personasById.set(p.id, p);
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.name + (p.age ? ` (${p.age})` : "");
+      select.appendChild(opt);
+    }
+    if (selectedId && personasById.has(selectedId)) {
+      select.value = selectedId;
+      select.dispatchEvent(new Event("change"));
+    } else {
+      syncDeleteButton();
+    }
+  }
+
+  function syncDeleteButton() {
+    deleteBtn.disabled = !select.value;
+  }
+
+  // ---------- conversations ----------
+  async function newConversation() {
+    if (!select.value) return;
+    const res = await fetch("/conversations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ persona_id: select.value }),
+    });
+    if (!res.ok) { note("Could not start a conversation."); return; }
+    const conv = await res.json();
+    conversationId = conv.id;
+    chatEl.innerHTML = "";
+    note(`Chatting with ${select.options[select.selectedIndex].text} — say hi!`);
+    input.disabled = false; sendBtn.disabled = false;
+    voice.resetConversation();   // drop the previous chat's replayable reply
+    voice.setChatReady(true);
+    input.focus();
+  }
+
+  // ---------- chat rendering ----------
+  function note(text) {
+    const div = document.createElement("div");
+    div.className = "system-note";
+    div.textContent = text;
+    chatEl.appendChild(div);
+    scrollDown();
+  }
+  function bubble(role, text = "") {
+    const div = document.createElement("div");
+    div.className = `bubble ${role}`;
+    div.textContent = text;
+    chatEl.appendChild(div);
+    scrollDown();
+    return div;
+  }
+  function typingIndicator() {
+    const div = document.createElement("div");
+    div.className = "bubble persona";
+    div.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
+    chatEl.appendChild(div);
+    scrollDown();
+    return div;
+  }
+  function scrollDown() { chatEl.scrollTop = chatEl.scrollHeight; }
+
+  // ---------- sending / SSE ----------
+  async function sendMessage() {
+    const text = input.value.trim();
+    if (!text || !conversationId || sending) return;
+    sending = true; sendBtn.disabled = true;
+    input.value = "";
+    // Cancels any speech in progress and closes the mic — this is what makes
+    // "stop speaking when the user sends another message" true for typed
+    // messages as well as spoken ones.
+    voice.handleUserMessageSent();
+    bubble("user", text);
+    const typing = typingIndicator();
+    let personaBubble = null;
+    let failed = false;
+
+    try {
+      const res = await fetch(`/chat/${conversationId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text }),
+      });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop(); // keep incomplete tail
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          let event;
+          try { event = JSON.parse(line.slice(6)); } catch { continue; }
+          if (event.type === "token") {
+            if (!personaBubble) {
+              typing.remove();
+              personaBubble = bubble("persona");
+            }
+            personaBubble.textContent += event.text;
+            // Fed token by token so speech can start on the first finished
+            // sentence instead of waiting for the whole reply.
+            voice.handleReplyToken(event.text);
+            scrollDown();
+          } else if (event.type === "error") {
+            typing.remove();
+            note(event.detail || "Something went wrong.");
+            failed = true;
+          }
+        }
+      }
+    } catch (err) {
+      note("Connection hiccup — try again.");
+      failed = true;
+    } finally {
+      typing.remove();
+      // Whatever arrived before a failure is still worth speaking, so only a
+      // reply with no content at all takes the error path.
+      if (failed && !personaBubble) voice.handleReplyError();
+      else voice.handleReplyComplete();
+      sending = false; sendBtn.disabled = false;
+      input.focus();
+    }
+  }
+
+  // ---------- persona creation modal ----------
+  const backdrop = $("modal-backdrop");
+  function openModal() { backdrop.classList.add("open"); $("f-name").focus(); }
+  function closeModal() { backdrop.classList.remove("open"); $("form-error").textContent = ""; }
+
+  function splitList(value) {
+    return value.split(",").map(s => s.trim()).filter(Boolean);
+  }
+  function parseOpinions(value) {
+    const opinions = {};
+    for (const line of value.split("\n")) {
+      const i = line.indexOf(":");
+      if (i > 0) opinions[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    }
+    return opinions;
+  }
+
+  async function savePersona() {
+    const samples = $("f-samples").value.split("\n").map(s => s.trim()).filter(Boolean);
+    const payload = {
+      name: $("f-name").value.trim(),
+      age: $("f-age").value ? Number($("f-age").value) : null,
+      background: $("f-background").value.trim(),
+      personality_traits: splitList($("f-traits").value),
+      speaking_style: $("f-style").value.trim(),
+      typical_length: $("f-length").value.trim() || "short, 1-2 sentences",
+      interests: splitList($("f-interests").value),
+      opinions: parseOpinions($("f-opinions").value),
+      sample_messages: samples,
+      conversation_habits: $("f-habits").value.trim(),
+      languages: $("f-languages").value.trim() || "English",
+    };
+    if (!payload.name) { $("form-error").textContent = "Name is required."; return; }
+    if (samples.length < 3) { $("form-error").textContent = "At least 3 sample messages are required."; return; }
+
+    const res = await fetch("/personas", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      $("form-error").textContent = err.detail?.[0]?.msg || err.detail || "Failed to create persona.";
+      return;
+    }
+    const persona = await res.json();
+    closeModal();
+    await loadPersonas(persona.id);
+  }
+
+  // ---------- persona deletion ----------
+  const confirmBackdrop = $("confirm-backdrop");
+  let pendingDeleteId = null;
+
+  function openDeleteConfirm() {
+    const persona = personasById.get(select.value);
+    if (!persona) return;
+    pendingDeleteId = persona.id;
+
+    // Say what is actually lost. Deleting a persona cascades to every
+    // conversation with them, and a generic "are you sure?" hides that.
+    const count = persona.conversation_count || 0;
+    const chats = count === 1 ? "1 conversation" : `${count} conversations`;
+    $("confirm-text").innerHTML = count
+      ? `Deleting <strong>${escapeHtml(persona.name)}</strong> also deletes ${chats} `
+        + `and every message in them. This cannot be undone.`
+      : `<strong>${escapeHtml(persona.name)}</strong> has no conversations yet. `
+        + `This cannot be undone.`;
+    $("confirm-error").textContent = "";
+    confirmBackdrop.classList.add("open");
+    $("confirm-cancel-btn").focus();  // destructive action shouldn't be the default
+  }
+
+  function closeDeleteConfirm() {
+    confirmBackdrop.classList.remove("open");
+    pendingDeleteId = null;
+    $("confirm-delete-btn").disabled = false;
+  }
+
+  function escapeHtml(value) {
+    const div = document.createElement("div");
+    div.textContent = value;
+    return div.innerHTML;
+  }
+
+  async function deletePersona() {
+    if (!pendingDeleteId) return;
+    const deletedId = pendingDeleteId;
+    const name = personasById.get(deletedId)?.name ?? "That persona";
+    $("confirm-delete-btn").disabled = true;
+
+    let res;
+    try {
+      res = await fetch(`/personas/${deletedId}`, { method: "DELETE" });
+    } catch {
+      $("confirm-error").textContent = "Could not reach the server.";
+      $("confirm-delete-btn").disabled = false;
+      return;
+    }
+    if (!res.ok && res.status !== 404) {
+      $("confirm-error").textContent = `Delete failed (HTTP ${res.status}).`;
+      $("confirm-delete-btn").disabled = false;
+      return;
+    }
+
+    closeDeleteConfirm();
+    conversationId = null;
+    input.disabled = true;
+    sendBtn.disabled = true;
+    voice.setChatReady(false);   // also stops speech and closes the mic
+    chatEl.innerHTML = "";
+    await loadPersonas();          // no selectedId — the change event won't fire
+    note(`${name} was deleted. Pick a persona (or create one) to start chatting.`);
+  }
+
+  // ---------- voice ----------
+  // The voice layer knows nothing about this file's DOM or its API calls; it
+  // gets four callbacks and the nodes it renders into. Everything else it needs
+  // arrives through the voice.* calls sprinkled into the flow above.
+  const voice = initVoice({
+    elements: {
+      micBtn: $("mic-btn"),
+      speakerBtn: $("speaker-btn"),
+      handsFreeBtn: $("hands-free-btn"),
+      replayBtn: $("replay-btn"),
+      status: $("voice-status"),
+    },
+    // Reuses the existing input as the single source of draft text, so a
+    // transcript is editable by exactly the same means as anything typed.
+    getDraft: () => input.value,
+    onTranscript: (text) => { input.value = text; },
+    onSubmit: () => sendMessage(),
+    onNotice: note,
+    // Escape belongs to an open modal before it belongs to voice.
+    shortcutsEnabled: () =>
+      !backdrop.classList.contains("open") &&
+      !confirmBackdrop.classList.contains("open"),
+  });
+
+  // ---------- events ----------
+  select.addEventListener("change", () => {
+    conversationId = null;
+    // Held closed until the new conversation exists; newConversation() reopens
+    // it, and a cleared selection correctly leaves voice unavailable.
+    voice.setChatReady(false);
+    syncDeleteButton();
+    newConversation();
+  });
+  deleteBtn.addEventListener("click", openDeleteConfirm);
+  $("confirm-cancel-btn").addEventListener("click", closeDeleteConfirm);
+  $("confirm-delete-btn").addEventListener("click", deletePersona);
+  confirmBackdrop.addEventListener("click", (e) => {
+    if (e.target === confirmBackdrop) closeDeleteConfirm();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { closeDeleteConfirm(); closeModal(); }
+  });
+  $("new-chat-btn").addEventListener("click", newConversation);
+  $("new-persona-btn").addEventListener("click", openModal);
+  $("cancel-persona-btn").addEventListener("click", closeModal);
+  $("save-persona-btn").addEventListener("click", savePersona);
+  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeModal(); });
+  sendBtn.addEventListener("click", sendMessage);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) sendMessage(); });
+
+  loadPersonas();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.8
+pydantic-settings>=2.4
+sqlalchemy[asyncio]>=2.0.30
+aiosqlite>=0.20
+anthropic[bedrock]>=0.40
+groq>=0.11  # llm_provider="groq"
+# For Postgres, add:  asyncpg>=0.29  and set DB_URL=postgresql+asyncpg://...
+
+# --- dev / test ---
+httpx>=0.27
+pytest>=8.2
+pytest-asyncio>=0.24

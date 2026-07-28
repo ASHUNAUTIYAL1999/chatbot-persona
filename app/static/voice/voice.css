@@ -1,0 +1,300 @@
+/*
+ * Voice UI.
+ *
+ * Additive by design: every selector is namespaced under .voice-* or an id this
+ * feature owns, and all colours come from the variables index.html already
+ * defines. Nothing here can restyle an existing element, and deleting this file
+ * leaves the original chat pixel-identical.
+ */
+
+:root {
+  --voice-listen: var(--accent);
+  --voice-speak: #53bdeb;
+  --voice-idle-bg: var(--panel);
+  --voice-ring: rgba(0, 168, 132, 0.35);
+}
+
+/* ---------- buttons ---------- */
+
+/* Matches the existing button shape, sized for a 44px touch target. */
+.voice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 10px;
+  position: relative;
+  background: var(--voice-idle-bg);
+  border: 1px solid #2f3b43;
+  border-radius: 20px;
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.12s ease;
+}
+.voice-btn:hover:not(:disabled) {
+  background: #23313a;
+}
+.voice-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.voice-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.voice-btn svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  fill: currentColor;
+  pointer-events: none;
+}
+
+/* Keyboard focus stays visible even though mouse focus doesn't. */
+.voice-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Toggles announce themselves through aria-pressed; style follows the same bit. */
+.voice-btn[aria-pressed="true"] {
+  background: rgba(0, 168, 132, 0.16);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.voice-btn__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* ---------- microphone ---------- */
+
+#mic-btn {
+  width: 42px;
+  min-width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* The listening ring. On ::after so it can't affect layout or hit-testing. */
+#mic-btn.is-listening {
+  background: var(--voice-listen);
+  border-color: var(--voice-listen);
+  color: #06100d;
+}
+#mic-btn.is-listening::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid var(--voice-ring);
+  animation: voice-pulse 1.5s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes voice-pulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+#mic-btn.is-error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* ---------- status bar ---------- */
+
+.voice-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 12% 6px;
+  padding: 8px 12px;
+  background: var(--header);
+  border: 1px solid #2f3b43;
+  border-left: 3px solid var(--muted);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+  animation: voice-slide-in 0.18s ease-out;
+}
+.voice-status[hidden] {
+  display: none;
+}
+@keyframes voice-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.voice-status.is-listening {
+  border-left-color: var(--voice-listen);
+}
+.voice-status.is-processing {
+  border-left-color: var(--muted);
+}
+.voice-status.is-speaking {
+  border-left-color: var(--voice-speak);
+}
+.voice-status.is-error {
+  border-left-color: var(--danger);
+}
+
+.voice-status__text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.voice-status__hint {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Compact inline actions — deliberately not .primary, so the status bar never
+   competes with Send for attention. */
+.voice-status__action {
+  padding: 5px 10px;
+  font-size: 12.5px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid #2f3b43;
+  color: var(--text);
+  cursor: pointer;
+  flex: none;
+}
+.voice-status__action:hover {
+  background: #23313a;
+}
+.voice-status__action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- indicators ---------- */
+
+/* Equaliser: live mic level is not exposed by the Web Speech API, so this is an
+   honest "we're recording" affordance rather than a fake level meter. */
+.voice-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 16px;
+  flex: none;
+}
+.voice-eq span {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--voice-listen);
+  transform-origin: bottom;
+  animation: voice-eq 0.9s ease-in-out infinite;
+}
+.voice-eq span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.voice-eq span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.voice-eq span:nth-child(4) {
+  animation-delay: 0.45s;
+}
+@keyframes voice-eq {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.voice-status.is-speaking .voice-eq span {
+  background: var(--voice-speak);
+  animation-duration: 1.2s;
+}
+
+/* ---------- header grouping ---------- */
+
+.voice-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- responsive ---------- */
+
+/* Follows the 720px breakpoint index.html already uses, so the status bar stays
+   aligned with the chat gutter at every width. */
+@media (max-width: 720px) {
+  .voice-status {
+    margin-left: 4%;
+    margin-right: 4%;
+  }
+  /* Icons alone below this width; the labels are what wrap the header. */
+  .voice-btn__label {
+    display: none;
+  }
+  .voice-btn {
+    min-width: 44px;
+    padding: 0 8px;
+  }
+}
+
+/* ---------- accessibility ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-btn,
+  .voice-status {
+    animation: none;
+    transition: none;
+  }
+  #mic-btn.is-listening::after {
+    animation: none;
+    opacity: 0.6;
+    transform: scale(1.1);
+  }
+  .voice-eq span {
+    animation: none;
+    transform: scaleY(0.65);
+  }
+}
+
+@media (forced-colors: active) {
+  .voice-btn,
+  .voice-status {
+    border: 1px solid CanvasText;
+  }
+  .voice-btn[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* Screen-reader-only text, for icon buttons whose meaning changes with state. */
+.voice-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
