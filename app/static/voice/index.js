@@ -38,9 +38,9 @@ const FALLBACK_CONFIG = {
   outputEnabled: true,
 };
 
-async function fetchConfig() {
+async function fetchConfig(fetchImpl = fetch) {
   try {
-    const res = await fetch("/voice/config");
+    const res = await fetchImpl("/voice/config");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return {
@@ -76,10 +76,12 @@ async function fetchConfig() {
  * @param {(message: string, level: string) => void} [options.onNotice]
  * @param {() => string} options.getDraft         Read the draft.
  * @param {() => boolean} [options.shortcutsEnabled]
+ * @param {typeof fetch} [options.fetchImpl]      Used to load `/voice/config`;
+ *   pass an authenticated wrapper when that endpoint requires a token.
  * @returns {VoiceFacade}
  */
 export function initVoice(options) {
-  const { elements, shortcutsEnabled, onNotice, ...hostCallbacks } = options;
+  const { elements, shortcutsEnabled, onNotice, fetchImpl, ...hostCallbacks } = options;
 
   const supported = isSttSupported() || isTtsSupported();
   if (!supported) {
@@ -109,7 +111,7 @@ export function initVoice(options) {
     return undefined;
   };
 
-  fetchConfig().then((config) => {
+  fetchConfig(fetchImpl).then((config) => {
     controller = new VoiceController({ config, onNotice, ...hostCallbacks });
     ui = new VoiceUI({ controller, elements, shortcutsEnabled });
     for (const [method, args] of pending) {

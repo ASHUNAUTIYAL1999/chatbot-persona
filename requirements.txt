@@ -2,8 +2,18 @@ fastapi>=0.115
 uvicorn[standard]>=0.30
 pydantic>=2.8
 pydantic-settings>=2.4
+email-validator>=2.1  # pydantic EmailStr, used by the registration schema
 sqlalchemy[asyncio]>=2.0.30
 aiosqlite>=0.20
+
+# --- auth ---
+# PyJWT for signing/verifying access tokens, bcrypt for password hashing.
+# bcrypt is used directly rather than through passlib: passlib is unmaintained
+# and its bcrypt backend breaks against bcrypt 4.1+, and the API needed here is
+# two functions wide.
+pyjwt>=2.9
+bcrypt>=4.1
+python-multipart>=0.0.9  # OAuth2 password form for /auth/token and /docs
 anthropic[bedrock]>=0.40
 groq>=0.11  # llm_provider="groq"
 # For Postgres, add:  asyncpg>=0.29  and set DB_URL=postgresql+asyncpg://...

@@ -97,10 +97,93 @@
   #modal .actions, #confirm-modal .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
   #form-error, #confirm-error { color: var(--danger); font-size: 13px; min-height: 16px; }
 
+  /* auth gate — covers everything until there is a session */
+  #auth-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 20;
+    align-items: center; justify-content: center; padding: 20px;
+    background:
+      radial-gradient(circle at 30% 20%, rgba(0,168,132,0.10), transparent 45%),
+      var(--bg);
+  }
+  #auth-backdrop.open { display: flex; }
+  #auth-card {
+    background: var(--panel); border-radius: 14px; padding: 28px;
+    width: min(400px, 100%); display: flex; flex-direction: column; gap: 12px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.45);
+  }
+  #auth-card h2 { font-size: 19px; }
+  #auth-card .sub { font-size: 13px; color: var(--muted); line-height: 1.5; }
+  #auth-card label { font-size: 12.5px; color: var(--muted); display: block; margin-bottom: 3px; }
+  #auth-card input { width: 100%; }
+  #auth-error { color: var(--danger); font-size: 13px; min-height: 16px; }
+  #auth-notice { color: var(--accent); font-size: 13px; min-height: 16px; }
+  #auth-card button.primary { width: 100%; padding: 10px; }
+  .auth-switch { font-size: 13px; color: var(--muted); text-align: center; }
+  .auth-switch button {
+    background: none; border: none; padding: 0; color: var(--accent);
+    text-decoration: underline; font-size: 13px;
+  }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+  /* Hidden until authenticated, so nothing flashes on screen before the gate. */
+  body.signed-out header, body.signed-out #chat,
+  body.signed-out footer, body.signed-out #voice-status { visibility: hidden; }
+  #account { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  #account strong { color: var(--text); font-weight: 600; }
+
   @media (max-width: 720px) { #chat, footer { padding-left: 4%; padding-right: 4%; } }
 </style>
 </head>
-<body>
+<body class="signed-out">
+  <!-- Registration / login gate. Rendered first and dismissed only once
+       /auth/me confirms a working token, so the chat UI is never briefly
+       visible to someone who is not signed in. -->
+  <div id="auth-backdrop" class="open">
+    <div id="auth-card">
+      <h2 id="auth-title">Sign in</h2>
+      <p class="sub" id="auth-subtitle">
+        You need an account to chat. Everything you say is stored against it.
+      </p>
+
+      <!-- login -->
+      <div id="login-fields">
+        <div>
+          <label for="login-identifier">Email or username</label>
+          <input id="login-identifier" autocomplete="username" placeholder="maya@example.com">
+        </div>
+        <div style="margin-top:10px">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" autocomplete="current-password">
+        </div>
+      </div>
+
+      <!-- register -->
+      <div id="register-fields" hidden>
+        <div>
+          <label for="reg-email">Email</label>
+          <input id="reg-email" type="email" autocomplete="email" placeholder="maya@example.com">
+        </div>
+        <div style="margin-top:10px">
+          <label for="reg-username">Username</label>
+          <input id="reg-username" autocomplete="username" placeholder="maya">
+          <div class="hint">Letters, digits, '.', '_' and '-'. Stored lowercase.</div>
+        </div>
+        <div style="margin-top:10px">
+          <label for="reg-password">Password</label>
+          <input id="reg-password" type="password" autocomplete="new-password">
+          <div class="hint">At least 10 characters. Length beats punctuation.</div>
+        </div>
+      </div>
+
+      <div id="auth-error" role="alert"></div>
+      <div id="auth-notice" role="status"></div>
+      <button id="auth-submit" class="primary">Sign in</button>
+      <p class="auth-switch">
+        <span id="auth-switch-text">No account yet?</span>
+        <button id="auth-switch-btn" type="button">Create one</button>
+      </p>
+    </div>
+  </div>
+
   <header>
     <h1>Persona Chat</h1>
     <!-- Voice output controls. Icons and labels are filled in by voice/ui.js,
@@ -116,6 +199,10 @@
     <button id="new-chat-btn" title="Start a fresh conversation">New chat</button>
     <button id="delete-persona-btn" class="danger" title="Delete the selected persona" disabled>Delete</button>
     <button id="new-persona-btn" class="primary">+ Create persona</button>
+    <div id="account">
+      <span>Signed in as <strong id="account-name">—</strong></span>
+      <button id="logout-btn" title="Sign out on this device">Sign out</button>
+    </div>
   </header>
 
   <div id="chat">
@@ -177,6 +264,16 @@
      IIFE already avoided globals — so nothing below changes behaviour. -->
 <script type="module">
 import { initVoice } from "/static/voice/index.js";
+// Every API call below goes through authFetch, which attaches the bearer token
+// and drops the session if the server rejects it. Nothing here reads storage.
+import {
+  authFetch,
+  loadCurrentUser,
+  login,
+  logout,
+  onUnauthorized,
+  register,
+} from "/static/auth.js";
 
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -193,7 +290,17 @@ import { initVoice } from "/static/voice/index.js";
 
   // ---------- personas ----------
   async function loadPersonas(selectedId) {
-    const res = await fetch("/personas");
+    const res = await authFetch("/personas");
+    if (!res.ok) {
+      // 401 has already routed us back to the login gate. Anything else has to
+      // be said out loud: an empty dropdown looks like "no personas yet", which
+      // is indistinguishable from a server error and sends you looking in the
+      // wrong place entirely.
+      if (res.status !== 401) {
+        note(`Couldn't load personas (HTTP ${res.status}). Check the server log.`);
+      }
+      return;
+    }
     const personas = await res.json();
     personasById.clear();
     select.innerHTML = '<option value="">— pick a persona —</option>';
@@ -219,7 +326,7 @@ import { initVoice } from "/static/voice/index.js";
   // ---------- conversations ----------
   async function newConversation() {
     if (!select.value) return;
-    const res = await fetch("/conversations", {
+    const res = await authFetch("/conversations", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ persona_id: select.value }),
@@ -277,7 +384,7 @@ import { initVoice } from "/static/voice/index.js";
     let failed = false;
 
     try {
-      const res = await fetch(`/chat/${conversationId}`, {
+      const res = await authFetch(`/chat/${conversationId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text }),
@@ -363,7 +470,7 @@ import { initVoice } from "/static/voice/index.js";
     if (!payload.name) { $("form-error").textContent = "Name is required."; return; }
     if (samples.length < 3) { $("form-error").textContent = "At least 3 sample messages are required."; return; }
 
-    const res = await fetch("/personas", {
+    const res = await authFetch("/personas", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -421,9 +528,16 @@ import { initVoice } from "/static/voice/index.js";
 
     let res;
     try {
-      res = await fetch(`/personas/${deletedId}`, { method: "DELETE" });
+      res = await authFetch(`/personas/${deletedId}`, { method: "DELETE" });
     } catch {
       $("confirm-error").textContent = "Could not reach the server.";
+      $("confirm-delete-btn").disabled = false;
+      return;
+    }
+    if (res.status === 403) {
+      // Someone else authored this persona; only they (or an admin) can remove it.
+      const body = await res.json().catch(() => ({}));
+      $("confirm-error").textContent = body.detail || "You can't delete this persona.";
       $("confirm-delete-btn").disabled = false;
       return;
     }
@@ -447,7 +561,12 @@ import { initVoice } from "/static/voice/index.js";
   // The voice layer knows nothing about this file's DOM or its API calls; it
   // gets four callbacks and the nodes it renders into. Everything else it needs
   // arrives through the voice.* calls sprinkled into the flow above.
-  const voice = initVoice({
+  //
+  // Wired up only once there is a session, because its config endpoint needs a
+  // token. Every voice.* call above happens after sign-in, so this is assigned
+  // before anything can reach it.
+  let voice;
+  const startVoice = () => initVoice({
     elements: {
       micBtn: $("mic-btn"),
       speakerBtn: $("speaker-btn"),
@@ -461,10 +580,144 @@ import { initVoice } from "/static/voice/index.js";
     onTranscript: (text) => { input.value = text; },
     onSubmit: () => sendMessage(),
     onNotice: note,
-    // Escape belongs to an open modal before it belongs to voice.
+    // /voice/config needs a token like every other endpoint. Voice already
+    // falls back to built-in defaults if the call fails, so a session that
+    // ends mid-page degrades voice instead of breaking it.
+    fetchImpl: authFetch,
+    // Escape belongs to an open modal — or the login gate — before voice.
     shortcutsEnabled: () =>
+      !authBackdrop.classList.contains("open") &&
       !backdrop.classList.contains("open") &&
       !confirmBackdrop.classList.contains("open"),
+  });
+
+  // ---------- auth gate ----------
+  const authBackdrop = $("auth-backdrop");
+  // "login" | "register". The card is one form in two modes rather than two
+  // forms, so the fields a mode doesn't use are never submitted.
+  let authMode = "login";
+  let authBusy = false;
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    const registering = mode === "register";
+    $("register-fields").hidden = !registering;
+    $("login-fields").hidden = registering;
+    $("auth-title").textContent = registering ? "Create an account" : "Sign in";
+    $("auth-subtitle").textContent = registering
+      ? "One account per person. Your conversations are private to it."
+      : "You need an account to chat. Everything you say is stored against it.";
+    $("auth-submit").textContent = registering ? "Create account" : "Sign in";
+    $("auth-switch-text").textContent = registering
+      ? "Already have an account?"
+      : "No account yet?";
+    $("auth-switch-btn").textContent = registering ? "Sign in" : "Create one";
+    $("auth-error").textContent = "";
+    $("auth-notice").textContent = "";
+    (registering ? $("reg-email") : $("login-identifier")).focus();
+  }
+
+  function openAuthGate(message = "") {
+    document.body.classList.add("signed-out");
+    authBackdrop.classList.add("open");
+    $("auth-error").textContent = message;
+    $("login-password").value = "";
+    $("reg-password").value = "";
+    (authMode === "register" ? $("reg-email") : $("login-identifier")).focus();
+  }
+
+  function closeAuthGate(user) {
+    authBackdrop.classList.remove("open");
+    document.body.classList.remove("signed-out");
+    $("account-name").textContent = user.username;
+    $("login-password").value = "";
+    $("reg-password").value = "";
+  }
+
+  async function submitAuth() {
+    if (authBusy) return;
+    authBusy = true;
+    $("auth-submit").disabled = true;
+    $("auth-error").textContent = "";
+    $("auth-notice").textContent = "";
+    try {
+      if (authMode === "register") {
+        await register({
+          email: $("reg-email").value.trim(),
+          username: $("reg-username").value.trim(),
+          password: $("reg-password").value,
+        });
+        // Registration deliberately returns no token, so log straight in with
+        // the credentials we already have rather than making them retype.
+        const user = await login({
+          identifier: $("reg-email").value.trim(),
+          password: $("reg-password").value,
+        });
+        await enterApp(user);
+      } else {
+        const user = await login({
+          identifier: $("login-identifier").value.trim(),
+          password: $("login-password").value,
+        });
+        await enterApp(user);
+      }
+    } catch (err) {
+      $("auth-error").textContent = err.message || "Something went wrong.";
+    } finally {
+      authBusy = false;
+      $("auth-submit").disabled = false;
+    }
+  }
+
+  /** Reset to a signed-out shell without reloading the page. */
+  function resetAppState() {
+    conversationId = null;
+    input.disabled = true;
+    sendBtn.disabled = true;
+    input.value = "";
+    chatEl.innerHTML = "";
+    select.innerHTML = '<option value="">— pick a persona —</option>';
+    personasById.clear();
+    syncDeleteButton();
+    closeModal();
+    closeDeleteConfirm();
+    // Stops speech and closes the mic — a voice that keeps talking after sign
+    // out is the loudest possible privacy bug.
+    voice?.setChatReady(false);
+    voice?.resetConversation();
+  }
+
+  let appStarted = false;
+
+  async function enterApp(user) {
+    closeAuthGate(user);
+    if (!appStarted) {
+      voice = startVoice();
+      appStarted = true;
+    }
+    chatEl.innerHTML = "";
+    note("Pick a persona (or create one) to start chatting.");
+    await loadPersonas();
+  }
+
+  async function signOut() {
+    $("logout-btn").disabled = true;
+    try {
+      await logout();
+    } finally {
+      $("logout-btn").disabled = false;
+      resetAppState();
+      setAuthMode("login");
+      openAuthGate("");
+      $("auth-notice").textContent = "You're signed out.";
+    }
+  }
+
+  // Any 401 from any call — expired token, revoked token, rotated signing key —
+  // lands here, so no individual call site has to handle session loss.
+  onUnauthorized((detail) => {
+    resetAppState();
+    openAuthGate(detail);
   });
 
   // ---------- events ----------
@@ -493,7 +746,26 @@ import { initVoice } from "/static/voice/index.js";
   sendBtn.addEventListener("click", sendMessage);
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) sendMessage(); });
 
-  loadPersonas();
+  $("auth-submit").addEventListener("click", submitAuth);
+  $("auth-switch-btn").addEventListener("click", () =>
+    setAuthMode(authMode === "register" ? "login" : "register"),
+  );
+  $("logout-btn").addEventListener("click", signOut);
+  // Enter submits from any field in the card, which is what a real <form> would
+  // do; the gate isn't a form because it has no navigation to suppress.
+  for (const id of ["login-identifier", "login-password", "reg-email", "reg-username", "reg-password"]) {
+    $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
+  }
+
+  // ---------- boot ----------
+  // A stored token is only a guess: it can be expired, revoked, or signed with
+  // a key the server has since rotated. /auth/me is the only authority, so the
+  // gate stays up until it answers.
+  setAuthMode("login");
+  loadCurrentUser().then((user) => {
+    if (user) return enterApp(user);
+    openAuthGate();
+  });
 })();
 </script>
 </body>
