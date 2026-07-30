@@ -12,6 +12,7 @@ from app.database import Base
 if TYPE_CHECKING:
     from app.models.message import Message
     from app.models.persona import Persona
+    from app.models.user import User
     from app.models.user_fact import UserFact
 
 
@@ -28,6 +29,15 @@ class Conversation(Base):
     persona_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("personas.id", ondelete="CASCADE"), nullable=False
     )
+    # Who this conversation belongs to. Not nullable: an unowned conversation
+    # would be readable by whoever guessed its id, and every route reaches a
+    # conversation by filtering on this column rather than by id alone.
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     title: Mapped[str] = mapped_column(String(200), default="New chat")
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Number of messages already folded into `summary` (avoids re-summarizing
@@ -36,6 +46,7 @@ class Conversation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     persona: Mapped[Persona] = relationship(back_populates="conversations")
+    user: Mapped[User] = relationship(back_populates="conversations")
     messages: Mapped[list[Message]] = relationship(
         back_populates="conversation",
         cascade="all, delete-orphan",

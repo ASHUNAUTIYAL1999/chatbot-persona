@@ -117,10 +117,15 @@ on both plus `memory`. Never import a router or schema from a service.
 | 8 | Conversation signals + adaptive prompt | 6, 7 |
 | 9 | Prompt-cache split | 8 |
 | 10 | Frontend + seed cast | 9 |
+| 11 | JWT authentication + per-user ownership | 2, 5, 10 |
 
 Phases 0–6 give a working chatbot. Phases 7–9 are what make it feel like a person
 rather than a roleplaying assistant — do not skip them, but do not start them early
 either, because they need real conversation history to be testable.
+
+Phase 11 is last because it touches every layer at once, and doing it before the chat
+flow exists means debugging two things at the same time. It is not optional for
+anything with more than one user.
 
 ---
 
@@ -669,12 +674,80 @@ word, and that no two share a fingerprint tuple.
 
 ---
 
+## Phase 11 — Authentication and ownership
+
+Five files, split by what each is allowed to touch. The split is the point: it is what
+keeps the two decisions that actually matter — how a password is stored, what a token
+asserts — in one small auditable place instead of spread across routers.
+
+| File | Contains | May import |
+|---|---|---|
+| `app/auth/security.py` | `hash_password`, `verify_password`, `create_access_token`, `decode_access_token` | config only — **no DB, no request** |
+| `app/auth/dependencies.py` | `get_token_claims`, `get_current_user`, `require_admin`, the `CurrentUser` alias | security, auth_service, database |
+| `app/auth/rate_limit.py` | sliding-window attempt counter | nothing |
+| `app/services/auth_service.py` | every `User` / `RevokedToken` query; raises domain errors, never `HTTPException` | security, models, schemas |
+| `app/routers/auth.py` | register / login / token / me / logout | all of the above |
+
+**Models.** `User(id, email, username, hashed_password, is_active, is_admin, created_at,
+last_login_at)` with unique indexes on `email` and `username`, both stored lower-cased so
+those indexes are case-insensitive on SQLite and Postgres alike without a functional index.
+`RevokedToken(jti, user_id, expires_at, revoked_at)`. Add `Conversation.user_id`
+(**NOT NULL**, FK cascade) and `Persona.created_by` (nullable — unowned means seeded).
+
+**The gate is a dependency, not middleware.** A route becomes protected by naming
+`user: CurrentUser` in its signature. Middleware would need a path list kept in sync with
+the routers by hand, and the failure mode of that list is a silently public endpoint.
+Anything without the dependency is public on purpose — here, only `/` and `/static/*`.
+
+Non-obvious constraints, each of which is a real vulnerability if skipped:
+
+- **Pin the algorithm on decode.** `jwt.decode(..., algorithms=[ONE_ALGORITHM])`. Letting
+  the token's own header choose is `alg: none` and HS256/RS256 confusion.
+- **Require `typ == "access"`.** Otherwise a refresh or password-reset token you add later
+  is replayable as an API credential today.
+- **Enforce bcrypt's 72-byte limit in the schema.** Bcrypt hashes the first 72 bytes and
+  *silently ignores the rest*, so without the check a long passphrase and any variation of
+  its tail are the same password. Measure bytes, not characters — one emoji is four.
+- **One answer for every bad credential.** Wrong password, no such account and disabled
+  account all return the same 401 body. Also verify against a dummy hash on the
+  no-such-account path, or response time answers "is this email registered?" even though
+  the message does not.
+- **Re-read the user row per request.** A valid signature is not enough; `is_active` and
+  `is_admin` must come from the database or revoking access waits for token expiry.
+- **`404`, not `403`, for another user's conversation.** A 403 confirms the ID exists,
+  which turns ID guessing into conversation enumeration. Reach conversations *only* through
+  one helper that filters on `user_id` — per-endpoint checks are how one gets forgotten.
+- **Logout needs both halves.** Client-side removal ends the session for an honest client;
+  the `jti` denylist is what stops a token already copied elsewhere. Purge rows past
+  `expires_at` while you are writing to the table, or it grows one row per logout forever.
+- **Refuse to boot on a default secret.** Required in production, random-per-process in dev
+  with a warning. Rotating it logs everyone out — the lever to pull if a token leaks.
+- **Throttle the credential endpoints.** Bcrypt makes one guess expensive; only a rate
+  limit makes ten thousand impossible. Key it on client + identifier so one attacker
+  spraying accounts is caught and a shared NAT does not lock out everyone behind it. Count
+  failures only, so a busy legitimate user is never throttled.
+
+**Frontend.** One `app/static/auth.js` owns the token: storage, the `authFetch` wrapper,
+and a single `onUnauthorized` hook. No other file reads storage or sets a header, so
+session loss is handled in one place instead of at every call site. `localStorage` is the
+honest trade-off to state in a comment: an XSS can read the token, which an httpOnly cookie
+would prevent at the cost of needing CSRF defences. Gate the UI on `GET /auth/me` rather
+than on "a token exists" — only the server knows whether it is still accepted.
+
+**Verify:** anonymous requests to every chat endpoint return 401; a forged, expired,
+wrong-issuer or wrong-`typ` token returns 401; a token still works after another user logs
+out and stops working after *its own* logout; user B gets 404 for user A's conversation and
+403 for user A's persona; deactivating an account takes effect on the next request.
+
+---
+
 ## 5. Test strategy
 
-Roughly 100 tests across:
+Roughly 160 tests across:
 
 | File | Covers |
 |---|---|
+| `test_auth.py` | Registration policy, login, token validation, revocation, cross-user isolation |
 | `test_personas.py` | CRUD, validation, normalization, `voice_profile` |
 | `test_chat.py` | SSE shape, persistence, history threading, cache blocks, in-character fallback |
 | `test_memory.py` | Window, summarization idempotence, fact dedupe, nudge |
@@ -690,6 +763,13 @@ encodes should not.
 
 Never call a real LLM in tests. `MockLLMClient` everywhere; `LLM_PROVIDER=mock` gives the
 same offline mode for manual demos.
+
+Once Phase 11 lands, make the shared `client` fixture **authenticated** and add a separate
+`anon_client`. Every existing test then keeps working unchanged, and the anonymous cases
+become explicit rather than accidental. Set `BCRYPT_ROUNDS=4` and a fixed `JWT_SECRET_KEY`
+in `conftest.py` *before* anything imports `app.config` — `app.database` resolves settings
+at import time, and the work factor is what makes real hashing slow enough to notice across
+a whole suite.
 
 ---
 
@@ -708,6 +788,10 @@ same offline mode for manual demos.
 | Persona repeats its opener every turn | Phase 8 not wired into the prompt |
 | Persona's signature words are wrong or empty | Only implemented sources 2–3 in Phase 7 |
 | Persona sounds like a friendly assistant | The banned-phrase list in `# HARD RULES` is missing |
+| `no such column: conversations.user_id` | `create_all` added the new *tables* but cannot alter an existing one — the database predates Phase 11 |
+| Everyone is logged out after every restart | `JWT_SECRET_KEY` unset, so a random dev key is minted per process |
+| A long passphrase works with the wrong tail | Bcrypt's 72-byte truncation, not enforced in the schema |
+| An endpoint is reachable without a token | It never named the `CurrentUser` dependency — there is no global default |
 
 ---
 
@@ -719,6 +803,14 @@ same offline mode for manual demos.
   code is SQLite-specific.
 - **Migrations** — `create_all` on startup is dev-only. Add Alembic before adding any
   column to `personas`; the JSON columns make schema drift easy to miss.
+  `scripts/migrate_add_auth.py` exists only because Phase 11 landed without it.
+- **Refresh tokens** — the access token is currently the whole session, so its lifetime
+  trades security against re-login friction. Add a long-lived refresh token in an httpOnly
+  cookie and cut the access token to ~15 minutes; reuse `typ` to keep the two apart, which
+  `decode_access_token` already enforces.
+- **Shared rate limiting** — `InMemoryRateLimiter` counts in one process. Swap in a
+  Redis-backed object with the same `check` / `record_failure` / `reset` methods; nothing
+  else changes.
 - **New signal** — add a field to `ConversationSignals`, detect it conservatively in
   `read_conversation`, render it in `_reading_the_room`, and test the detector in
   isolation before testing the rendering.

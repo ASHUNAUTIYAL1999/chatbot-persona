@@ -1,3 +1,10 @@
+from app.schemas.auth import (
+    ActionResult,
+    LoginRequest,
+    TokenOut,
+    UserCreate,
+    UserOut,
+)
 from app.schemas.chat import (
     ChatRequest,
     ConversationCreate,
@@ -14,4 +21,9 @@ __all__ = [
     "ConversationCreate",
     "ConversationOut",
     "MessageOut",
+    "UserCreate",
+    "UserOut",
+    "LoginRequest",
+    "TokenOut",
+    "ActionResult",
 ]

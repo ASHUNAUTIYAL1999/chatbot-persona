@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 
+from app.auth.security import hash_password
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.persona import Persona
+from app.models.user import User
 from app.services import memory
 from app.services.llm_client import MockLLMClient
-from tests.conftest import PERSONA_PAYLOAD
+from tests.conftest import PERSONA_PAYLOAD, TEST_PASSWORD
 
 
 @dataclass
@@ -56,9 +58,16 @@ def test_nudge_ignores_user_messages():
 # --------------------------------------------------------------- db fixtures
 async def seed_conversation(db_session, n_messages: int) -> Conversation:
     persona = Persona(**PERSONA_PAYLOAD)
-    db_session.add(persona)
+    # Conversations are owned, so one has to exist here even though none of the
+    # memory logic below looks at who the owner is.
+    owner = User(
+        email="memory-owner@example.com",
+        username="memory-owner",
+        hashed_password=hash_password(TEST_PASSWORD),
+    )
+    db_session.add_all([persona, owner])
     await db_session.flush()
-    conversation = Conversation(persona_id=persona.id)
+    conversation = Conversation(persona_id=persona.id, user_id=owner.id)
     db_session.add(conversation)
     await db_session.flush()
     for i in range(n_messages):

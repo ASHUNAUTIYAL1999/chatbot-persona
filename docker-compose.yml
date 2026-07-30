@@ -4,6 +4,9 @@ services:
     ports:
       - "8000:8000"
     env_file:
+      # Also carries JWT_SECRET_KEY. Leave it unset and every container restart
+      # mints a new signing key, logging everyone out; set APP_ENV=production
+      # and the container refuses to start without one at all.
       - .env
     volumes:
       # persist the SQLite database between restarts
